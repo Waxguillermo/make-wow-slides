@@ -1,0 +1,694 @@
+/*
+ * Runtime base mechanics (loaded inside @layer base).
+ * Provides stage scaling, viewport bleed, pure-GPU slide transitions,
+ * cumulative step helpers, preview clone defaults, and minimal overlays.
+ * Intentionally imposes zero visual aesthetics on deck slides and zero
+ * !important declarations (so unlayered print.css remains authoritative).
+ */
+
+:root {
+  --bleed-x: 0px;
+  --bleed-y: 0px;
+  --stage-w: 1920px;
+  --stage-h: 1080px;
+  --wow-fx-ms: 520ms;
+  --drawer-h: 240px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--wow-stage-backdrop, var(--bg, var(--paper, #f7f5f0)));
+}
+
+html:has(> body.is-dark-stage),
+body.is-dark-stage {
+  background: var(--wow-stage-backdrop, var(--dark-bg, var(--bg-dark, var(--bg, #0b0d11))));
+}
+
+/* Fixed 1920x1080 stage scaled uniformly by fitStage() */
+.deck-viewport {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+
+.deck-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--stage-w, 1920px);
+  height: var(--stage-h, 1080px);
+  transform-origin: 0 0;
+}
+
+.slide {
+  position: absolute;
+  inset: 0;
+  width: var(--stage-w, 1920px);
+  height: var(--stage-h, 1080px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 1;
+  will-change: transform, opacity;
+}
+
+.slide.is-active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  z-index: 3;
+}
+
+.slide.is-leaving {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Full-bleed viewport extension helpers (pseudo-elements remain opt-in via content) */
+.slide::before,
+.slide::after,
+.slide > .bg-wrap,
+.slide > .q-backdrop {
+  position: absolute;
+  inset: calc(-1 * var(--bleed-y)) calc(-1 * var(--bleed-x));
+  pointer-events: none;
+}
+
+.full-bleed {
+  position: absolute;
+  inset: calc(-1 * var(--bleed-y)) calc(-1 * var(--bleed-x));
+}
+
+/* Pure-GPU slide transitions (transform + opacity only) */
+@keyframes wow-glide-in-next {
+  0% { opacity: 0; transform: translate3d(36px, 0, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes wow-glide-in-prev {
+  0% { opacity: 0; transform: translate3d(-36px, 0, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes wow-glide-out-next {
+  0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  100% { opacity: 0; transform: translate3d(-28px, 0, 0) scale(0.992); }
+}
+
+@keyframes wow-glide-out-prev {
+  0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  100% { opacity: 0; transform: translate3d(28px, 0, 0) scale(0.992); }
+}
+
+@keyframes wow-split-in {
+  0% { opacity: 0; transform: scale(1.016); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes wow-split-out {
+  0% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(0.988); }
+}
+
+@keyframes wow-fade-in {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@keyframes wow-fade-out {
+  0% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* Default directional glide (and explicit data-fx="glide" / "wipe") */
+.slide:where(:not([data-fx="split"], [data-fx="chapter"], [data-fx="fade"], [data-fx="none"])).is-active:not(.is-leaving) {
+  animation: wow-glide-in-next var(--wow-fx-ms, 520ms) cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.deck-stage[data-dir="prev"] .slide:where(:not([data-fx="split"], [data-fx="chapter"], [data-fx="fade"], [data-fx="none"])).is-active:not(.is-leaving) {
+  animation: wow-glide-in-prev var(--wow-fx-ms, 520ms) cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.slide:where(:not([data-fx="split"], [data-fx="chapter"], [data-fx="fade"], [data-fx="none"])).is-leaving {
+  animation: wow-glide-out-next 480ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.deck-stage[data-dir="prev"] .slide:where(:not([data-fx="split"], [data-fx="chapter"], [data-fx="fade"], [data-fx="none"])).is-leaving {
+  animation: wow-glide-out-prev 480ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Micro-zoom dissolve for split / chapter turns */
+.slide:is([data-fx="split"], [data-fx="chapter"]).is-active:not(.is-leaving) {
+  animation: wow-split-in 580ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.slide:is([data-fx="split"], [data-fx="chapter"]).is-leaving {
+  animation: wow-split-out 580ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Pure cross-fade */
+.slide[data-fx="fade"].is-active:not(.is-leaving) {
+  animation: wow-fade-in 620ms ease backwards;
+}
+
+.slide[data-fx="fade"].is-leaving {
+  animation: wow-fade-out 620ms ease forwards;
+}
+
+/* Instant snap */
+.slide[data-fx="none"].is-active:not(.is-leaving) {
+  animation: none;
+}
+
+.slide[data-fx="none"].is-leaving {
+  animation: none;
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* Freeze leaving slide contents and pause off-screen slides (reinforced unlayered in print.css) */
+.slide.is-leaving::before,
+.slide.is-leaving::after,
+.slide.is-leaving *,
+.slide.is-leaving *::before,
+.slide.is-leaving *::after {
+  animation-play-state: paused;
+  transition: none;
+}
+
+.slide:not(.is-active):not(.is-leaving)::before,
+.slide:not(.is-active):not(.is-leaving)::after,
+.slide:not(.is-active):not(.is-leaving) *,
+.slide:not(.is-active):not(.is-leaving) *::before,
+.slide:not(.is-active):not(.is-leaving) *::after {
+  animation-play-state: paused;
+}
+
+/* Static fallbacks shown only in print/export and preview clones */
+.print-only,
+.print-only-vessel {
+  display: none;
+}
+
+/* Preview clone mode (Presenter View DOM clones and ?preview=1) */
+[data-preview-root],
+html[data-preview="1"] {
+  --bleed-x: 0px;
+  --bleed-y: 0px;
+}
+
+[data-preview="1"],
+[data-preview="1"] *,
+[data-preview="1"] *::before,
+[data-preview="1"] *::after {
+  animation: none;
+  transition: none;
+}
+
+.slide[data-preview="1"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: none;
+}
+
+[data-preview="1"] canvas,
+[data-preview="1"] .deck-grain,
+[data-preview="1"] .sonar {
+  display: none;
+}
+
+[data-preview="1"] .print-only,
+[data-preview="1"] .print-only-vessel {
+  display: block;
+}
+
+[data-preview="1"] .clip-line,
+[data-preview="1"] .rise,
+[data-preview="1"] .fade,
+[data-preview="1"] .tear-sheet {
+  opacity: 1;
+  transform: none;
+}
+
+[data-preview="1"] .draw-ink {
+  stroke-dashoffset: 0;
+  opacity: 1;
+}
+
+/* Cumulative step visibility helpers (step-1 through step-6) */
+.step-reveal:is([data-at="1"], [data-at="2"], [data-at="3"], [data-at="4"], [data-at="5"], [data-at="6"]) {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(0, 12px, 0);
+  transition: opacity 380ms cubic-bezier(0.16, 1, 0.3, 1), transform 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.step-svg:is([data-at="1"], [data-at="2"], [data-at="3"], [data-at="4"], [data-at="5"], [data-at="6"]) {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 380ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.slide.step-1 .step-reveal[data-at="1"],
+.slide.step-2 .step-reveal[data-at="2"],
+.slide.step-3 .step-reveal[data-at="3"],
+.slide.step-4 .step-reveal[data-at="4"],
+.slide.step-5 .step-reveal[data-at="5"],
+.slide.step-6 .step-reveal[data-at="6"] {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
+.slide.step-1 .step-svg[data-at="1"],
+.slide.step-2 .step-svg[data-at="2"],
+.slide.step-3 .step-svg[data-at="3"],
+.slide.step-4 .step-svg[data-at="4"],
+.slide.step-5 .step-svg[data-at="5"],
+.slide.step-6 .step-svg[data-at="6"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Runtime overlays: neutral dark translucent chrome scoped strictly to .wow-* and .presenter-drawer */
+.wow-overview {
+  position: fixed;
+  inset: 0;
+  z-index: 9100;
+  overflow-y: auto;
+  padding: 36px 40px 48px;
+  background: rgba(11, 13, 17, 0.94);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  color: #f1f3f5;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.wow-ov-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 20px;
+  max-width: 1680px;
+  margin: 0 auto;
+}
+
+.wow-ov-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.wow-ov-tile:hover {
+  border-color: rgba(255, 255, 255, 0.32);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.wow-ov-tile.is-current {
+  border-color: #f1f3f5;
+  outline: 1px solid #f1f3f5;
+  outline-offset: 0;
+}
+
+.wow-ov-tile.is-focused,
+.wow-ov-tile:focus-visible {
+  border-color: #93c5fd;
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.wow-ov-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #14171d;
+}
+
+.wow-ov-thumb > .slide {
+  transform-origin: 0 0;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: none;
+}
+
+.wow-ov-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 1.3;
+  color: rgba(241, 243, 245, 0.84);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wow-ov-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(241, 243, 245, 0.45);
+}
+
+/* Inline presenter drawer (blocked-popup fallback) */
+.presenter-drawer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 9000;
+  height: var(--drawer-h);
+  min-height: 120px;
+  max-height: 75vh;
+  display: flex;
+  flex-direction: column;
+  background: rgba(13, 15, 20, 0.94);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f1f3f5;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.wow-drawer-handle {
+  position: relative;
+  flex: 0 0 6px;
+  width: 100%;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.wow-drawer-handle::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  width: 36px;
+  height: 2px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.24);
+  transform: translateX(-50%);
+}
+
+.wow-drawer-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 16px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.wow-drawer-meta {
+  font-weight: 500;
+  color: rgba(241, 243, 245, 0.84);
+  white-space: nowrap;
+}
+
+.wow-drawer-speaker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  font-size: 11px;
+  color: rgba(241, 243, 245, 0.9);
+  white-space: nowrap;
+}
+
+.wow-drawer-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wow-drawer-actions button {
+  appearance: none;
+  padding: 5px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+  background: transparent;
+  color: #f1f3f5;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.wow-drawer-actions button:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.wow-drawer-actions button[aria-pressed="true"],
+.wow-drawer-actions button.is-on,
+.wow-drawer-actions button.is-active {
+  background: rgba(241, 243, 245, 0.18);
+  border-color: rgba(241, 243, 245, 0.55);
+}
+
+.wow-drawer-actions button.is-behind {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.wow-drawer-actions button.is-over {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.wow-drawer-actions button:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.65);
+  outline-offset: 1px;
+}
+
+.wow-drawer-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 14px 24px 24px;
+  overscroll-behavior: contain;
+}
+
+.wow-drawer-body {
+  max-width: 82ch;
+  margin: 0 auto;
+  font-size: 17px;
+  line-height: 1.58;
+  color: rgba(241, 243, 245, 0.9);
+}
+
+.presenter-drawer .pv-beat {
+  margin: 0 0 0.65em;
+  padding-left: 12px;
+  border-left: 2px solid transparent;
+  transition: opacity 180ms ease, border-color 180ms ease, color 180ms ease;
+}
+
+.presenter-drawer .pv-beat.is-active {
+  opacity: 1;
+  color: #ffffff;
+  border-left-color: #f1f3f5;
+}
+
+.presenter-drawer .pv-beat.is-done {
+  opacity: 0.42;
+}
+
+.presenter-drawer .pv-beat.is-next {
+  opacity: 0.72;
+}
+
+.presenter-drawer .pv-ck {
+  display: inline-block;
+  padding: 1px 6px;
+  margin: 0 3px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f1f3f5;
+  font-size: 0.72em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: 0.08em;
+}
+
+.presenter-drawer .pv-ck.done {
+  opacity: 0.4;
+  text-decoration: line-through;
+  background: transparent;
+}
+
+/* Keyboard shortcut help modal */
+.wow-help {
+  position: fixed;
+  inset: 0;
+  z-index: 9200;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(11, 13, 17, 0.72);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: #f1f3f5;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.wow-help-card {
+  width: min(560px, 100%);
+  max-height: 82vh;
+  overflow-y: auto;
+  padding: 22px 24px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  background: rgba(17, 20, 26, 0.98);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.wow-help-card h2,
+.wow-help-card h3 {
+  margin: 0 0 14px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: rgba(241, 243, 245, 0.72);
+}
+
+.wow-help-card table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.wow-help-card th,
+.wow-help-card td {
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.wow-help-card td:first-child {
+  width: 1%;
+  padding-right: 18px;
+  white-space: nowrap;
+}
+
+.wow-help-card td:last-child {
+  color: rgba(241, 243, 245, 0.84);
+}
+
+.wow-help-card tr:last-child td {
+  border-bottom: none;
+}
+
+.wow-help-card dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 18px;
+  align-items: center;
+  margin: 0;
+}
+
+.wow-help-card dt {
+  white-space: nowrap;
+}
+
+.wow-help-card dd {
+  margin: 0;
+  color: rgba(241, 243, 245, 0.84);
+}
+
+.wow-help-card kbd {
+  display: inline-block;
+  min-width: 1.7em;
+  padding: 2px 6px;
+  margin-right: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #f1f3f5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: center;
+}
+
+/* Transient digit-jump and status pills */
+.wow-toast {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 9300;
+  padding: 7px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+  background: rgba(15, 17, 21, 0.92);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: #f1f3f5;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.presenter-drawer:not([hidden]) ~ .wow-toast {
+  bottom: calc(var(--drawer-h) + 14px);
+}
+
+.wow-jump-toast:not([hidden]) ~ .wow-status-toast {
+  bottom: 58px;
+}
+
+.presenter-drawer:not([hidden]) ~ .wow-jump-toast:not([hidden]) ~ .wow-status-toast {
+  bottom: calc(var(--drawer-h) + 52px);
+}
+
+/* Keep hidden overlays strictly collapsed without using !important */
+[hidden],
+.wow-overview[hidden],
+.presenter-drawer[hidden],
+.wow-help[hidden],
+.wow-toast[hidden],
+.wow-drawer-speaker[hidden],
+.wow-drawer-actions [hidden] {
+  display: none;
+}

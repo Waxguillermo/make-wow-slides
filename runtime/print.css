@@ -1,0 +1,341 @@
+/*
+ * Unlayered print, static export (?export=1), and Cascade-5 runtime guards.
+ * Injected after @layer slide so these rules outrank layered normal styles
+ * without placing conflicting !important declarations inside @layer base/motion.
+ */
+
+@page {
+  size: 1920px 1080px;
+  margin: 0;
+}
+
+@media print {
+  *,
+  *::before,
+  *::after {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    animation: none !important;
+    transition: none !important;
+  }
+
+  html,
+  body {
+    --bleed-x: 0px !important;
+    --bleed-y: 0px !important;
+    width: 1920px !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .deck-viewport,
+  .deck-stage {
+    position: static !important;
+    width: 1920px !important;
+    height: auto !important;
+    transform: none !important;
+    overflow: visible !important;
+  }
+
+  canvas,
+  .deck-grain,
+  .curtain-seam,
+  .presenter-drawer,
+  .wow-overview,
+  .wow-help,
+  .wow-toast,
+  .overview-overlay,
+  .sonar,
+  .sheet-ghost,
+  .q-backdrop,
+  .q-takeover,
+  [data-overlay="1"] {
+    display: none !important;
+  }
+
+  .print-only,
+  .print-only-vessel {
+    display: block !important;
+  }
+
+  [mask] {
+    mask: none !important;
+    -webkit-mask: none !important;
+  }
+
+  .q-hl {
+    background: rgba(248, 212, 72, 0.68) !important;
+    background-image: none !important;
+  }
+
+  .q-hl--crimson {
+    background: rgba(241, 166, 148, 0.64) !important;
+    background-image: none !important;
+  }
+
+  .map-frame,
+  .map-frame::after,
+  .card,
+  .plate {
+    box-shadow: none !important;
+  }
+
+  .slide {
+    position: relative !important;
+    display: block !important;
+    width: 1920px !important;
+    height: 1080px !important;
+    max-height: 1080px !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+    transform: none !important;
+    clip-path: none !important;
+    overflow: hidden !important;
+    break-after: page !important;
+    page-break-after: always !important;
+  }
+
+  .slide:last-of-type {
+    break-after: auto !important;
+    page-break-after: auto !important;
+  }
+
+  .clip-line,
+  .rise,
+  .fade,
+  .step-reveal,
+  .step-svg,
+  .tear-sheet {
+    opacity: 1 !important;
+    transform: none !important;
+    clip-path: none !important;
+    pointer-events: auto !important;
+  }
+
+  .draw-ink {
+    stroke-dashoffset: 0 !important;
+    opacity: 1 !important;
+  }
+
+  .odo-slot {
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+  }
+
+  .odo-track {
+    transform: translateY(var(--y, 0%)) !important;
+  }
+
+  .q-mark {
+    background-color: var(--q-mark-color, rgba(248, 212, 72, 0.62)) !important;
+    background-image: none !important;
+    background-size: 100% 86% !important;
+  }
+}
+
+/* Strictly synchronized static export mode (?export=1) */
+html[data-export="1"],
+html[data-export="1"] body {
+  --bleed-x: 0px !important;
+  --bleed-y: 0px !important;
+  width: 1920px !important;
+  height: auto !important;
+  overflow: visible !important;
+}
+
+html[data-export="1"] *,
+html[data-export="1"] *::before,
+html[data-export="1"] *::after {
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+  animation: none !important;
+  transition: none !important;
+}
+
+html[data-export="1"] .deck-viewport,
+html[data-export="1"] .deck-stage {
+  position: static !important;
+  width: 1920px !important;
+  height: auto !important;
+  transform: none !important;
+  overflow: visible !important;
+}
+
+html[data-export="1"] canvas,
+html[data-export="1"] .deck-grain,
+html[data-export="1"] .curtain-seam,
+html[data-export="1"] .presenter-drawer,
+html[data-export="1"] .wow-overview,
+html[data-export="1"] .wow-help,
+html[data-export="1"] .wow-toast,
+html[data-export="1"] .overview-overlay,
+html[data-export="1"] .sonar,
+html[data-export="1"] .sheet-ghost,
+html[data-export="1"] .q-backdrop,
+html[data-export="1"] .q-takeover,
+html[data-export="1"] [data-overlay="1"] {
+  display: none !important;
+}
+
+html[data-export="1"] .print-only,
+html[data-export="1"] .print-only-vessel {
+  display: block !important;
+}
+
+html[data-export="1"] [mask] {
+  mask: none !important;
+  -webkit-mask: none !important;
+}
+
+html[data-export="1"] .q-hl {
+  background: rgba(248, 212, 72, 0.68) !important;
+  background-image: none !important;
+}
+
+html[data-export="1"] .q-hl--crimson {
+  background: rgba(241, 166, 148, 0.64) !important;
+  background-image: none !important;
+}
+
+html[data-export="1"] .map-frame,
+html[data-export="1"] .map-frame::after,
+html[data-export="1"] .card,
+html[data-export="1"] .plate {
+  box-shadow: none !important;
+}
+
+html[data-export="1"] .slide {
+  position: relative !important;
+  display: block !important;
+  width: 1920px !important;
+  height: 1080px !important;
+  max-height: 1080px !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+  transform: none !important;
+  clip-path: none !important;
+  overflow: hidden !important;
+  break-after: page !important;
+  page-break-after: always !important;
+}
+
+html[data-export="1"] .slide:last-of-type {
+  break-after: auto !important;
+  page-break-after: auto !important;
+}
+
+html[data-export="1"] .clip-line,
+html[data-export="1"] .rise,
+html[data-export="1"] .fade,
+html[data-export="1"] .step-reveal,
+html[data-export="1"] .step-svg,
+html[data-export="1"] .tear-sheet {
+  opacity: 1 !important;
+  transform: none !important;
+  clip-path: none !important;
+  pointer-events: auto !important;
+}
+
+html[data-export="1"] .draw-ink {
+  stroke-dashoffset: 0 !important;
+  opacity: 1 !important;
+}
+
+html[data-export="1"] .odo-slot {
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+}
+
+html[data-export="1"] .odo-track {
+  transform: translateY(var(--y, 0%)) !important;
+}
+
+html[data-export="1"] .q-mark {
+  background-color: var(--q-mark-color, rgba(248, 212, 72, 0.62)) !important;
+  background-image: none !important;
+  background-size: 100% 86% !important;
+}
+
+/* Unlayered Cascade-5 guards (no !important) so slide-layer rules cannot bypass pause/preview/reduced-motion */
+.slide.is-leaving::before,
+.slide.is-leaving::after,
+.slide.is-leaving *,
+.slide.is-leaving *::before,
+.slide.is-leaving *::after {
+  animation-play-state: paused;
+  transition: none;
+}
+
+.slide:not(.is-active):not(.is-leaving)::before,
+.slide:not(.is-active):not(.is-leaving)::after,
+.slide:not(.is-active):not(.is-leaving) *,
+.slide:not(.is-active):not(.is-leaving) *::before,
+.slide:not(.is-active):not(.is-leaving) *::after {
+  animation-play-state: paused;
+}
+
+[data-preview-root],
+html[data-preview="1"] {
+  --bleed-x: 0px;
+  --bleed-y: 0px;
+}
+
+[data-preview="1"],
+[data-preview="1"] *,
+[data-preview="1"] *::before,
+[data-preview="1"] *::after {
+  animation: none;
+  transition: none;
+}
+
+[data-preview="1"] canvas,
+[data-preview="1"] .deck-grain,
+[data-preview="1"] .sonar {
+  display: none;
+}
+
+[data-preview="1"] .print-only,
+[data-preview="1"] .print-only-vessel {
+  display: block;
+}
+
+[data-preview="1"] .clip-line,
+[data-preview="1"] .rise,
+[data-preview="1"] .fade,
+[data-preview="1"] .tear-sheet {
+  opacity: 1;
+  transform: none;
+}
+
+[data-preview="1"] .draw-ink {
+  stroke-dashoffset: 0;
+  opacity: 1;
+}
+
+[data-preview="1"] .q-mark {
+  background-size: 100% 86%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .deck-stage *,
+  .deck-stage *::before,
+  .deck-stage *::after {
+    animation-duration: 0.01ms;
+    animation-delay: 0ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+    transition-delay: 0ms;
+  }
+
+  .slide.is-active:not(.is-leaving),
+  .slide.is-leaving {
+    animation: none;
+  }
+
+  .slide.is-leaving {
+    opacity: 0;
+    visibility: hidden;
+  }
+}

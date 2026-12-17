@@ -1,0 +1,209 @@
+/*
+ * Opt-in editorial motion primitives (loaded inside @layer motion).
+ * Activated only when a slide carries .is-active:not(.is-leaving).
+ * Zero !important declarations so unlayered print.css remains authoritative.
+ */
+
+@keyframes wow-clip-up {
+  0% { opacity: 0; transform: translate3d(0, calc(108% + 0.2em), 0); }
+  8% { opacity: 1; }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes wow-rise {
+  0% { opacity: 0; transform: translate3d(0, 22px, 0); }
+  100% { opacity: 1; transform: none; }
+}
+
+@keyframes wow-fade {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@keyframes wow-draw-ink {
+  0% { stroke-dashoffset: var(--L, 1000); }
+  100% { stroke-dashoffset: 0; }
+}
+
+@keyframes wow-q-mark {
+  0% { background-size: 0% 86%; }
+  100% { background-size: 100% 86%; }
+}
+
+/* Masked line reveal with ascender and descender cushions */
+.clip-wrap {
+  overflow: clip;
+  display: inline-block;
+  padding-top: 0.16em;
+  margin-top: -0.16em;
+  padding-bottom: 0.18em;
+  margin-bottom: -0.18em;
+}
+
+.clip-line {
+  display: inline-block;
+  opacity: 0;
+  transform: translate3d(0, calc(108% + 0.2em), 0);
+  will-change: transform;
+}
+
+.slide.is-active:not(.is-leaving) .clip-line {
+  animation: wow-clip-up var(--dur, 620ms) cubic-bezier(0.16, 1, 0.3, 1) var(--d, 0ms) both;
+}
+
+/* Vertical rise and pure fade entrances */
+.rise {
+  opacity: 0;
+  transform: translate3d(0, 22px, 0);
+}
+
+.slide.is-active:not(.is-leaving) .rise {
+  animation: wow-rise var(--dur, 580ms) cubic-bezier(0.16, 1, 0.3, 1) var(--d, 0ms) both;
+}
+
+.fade {
+  opacity: 0;
+}
+
+.slide.is-active:not(.is-leaving) .fade {
+  animation: wow-fade var(--dur, 520ms) ease var(--d, 0ms) both;
+}
+
+/* Measured SVG stroke draw (set --L via getTotalLength()) */
+.draw-ink {
+  stroke-dasharray: var(--L, 1000);
+  stroke-dashoffset: var(--L, 1000);
+}
+
+.slide.is-active:not(.is-leaving) .draw-ink {
+  animation: wow-draw-ink var(--dur, 900ms) cubic-bezier(0.22, 1, 0.36, 1) var(--d, 0ms) both;
+}
+
+/* Vertical slot-roller odometer KPI digits */
+.odo-slot {
+  display: inline-block;
+  height: 1.22em;
+  line-height: 1.22em;
+  overflow: hidden;
+  vertical-align: bottom;
+  font-variant-numeric: lining-nums tabular-nums;
+  -webkit-mask-image: linear-gradient(transparent, #000 8%, #000 92%, transparent);
+  mask-image: linear-gradient(transparent, #000 8%, #000 92%, transparent);
+}
+
+.odo-track {
+  display: flex;
+  flex-direction: column;
+  transition: transform var(--dur, 760ms) cubic-bezier(0.16, 1, 0.3, 1) var(--d, 0ms);
+  transform: translateY(var(--y, 0%));
+  will-change: transform;
+}
+
+.odo-track > span {
+  display: block;
+  height: 1.22em;
+  line-height: 1.22em;
+  text-align: center;
+}
+
+/* Tapered felt-tip highlighter sweep (customizable via --q-mark-color) */
+.q-mark {
+  display: inline;
+  padding: 0.04em 0.14em;
+  margin: 0 -0.06em;
+  border-radius: 0.14em 0.24em 0.12em 0.2em;
+  background-image: linear-gradient(
+    104deg,
+    var(--q-mark-edge, rgba(248, 212, 72, 0)) 0.6%,
+    var(--q-mark-color, rgba(248, 212, 72, 0.62)) 2.4%,
+    var(--q-mark-color, rgba(248, 212, 72, 0.62)) 97.6%,
+    var(--q-mark-edge, rgba(248, 212, 72, 0)) 99.4%
+  );
+  background-repeat: no-repeat;
+  background-position: 0 58%;
+  background-size: 0% 86%;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.slide.is-active:not(.is-leaving) .q-mark {
+  animation: wow-q-mark var(--mdur, 640ms) cubic-bezier(0.22, 1, 0.36, 1) var(--md, 1.2s) forwards;
+}
+
+/* Static preview mode override within @layer motion */
+[data-preview="1"] .clip-line,
+[data-preview="1"] .rise,
+[data-preview="1"] .fade,
+[data-preview="1"] .tear-sheet {
+  animation: none;
+  transition: none;
+  opacity: 1;
+  transform: none;
+}
+
+[data-preview="1"] .draw-ink {
+  animation: none;
+  transition: none;
+  stroke-dashoffset: 0;
+  opacity: 1;
+}
+
+[data-preview="1"] .odo-track {
+  transition: none;
+  transform: translateY(var(--y, 0%));
+}
+
+[data-preview="1"] .q-mark {
+  animation: none;
+  transition: none;
+  background-size: 100% 86%;
+}
+
+/* Snap directly to final state when reduced motion is requested */
+@media (prefers-reduced-motion: reduce) {
+  .slide.is-active:not(.is-leaving),
+  .slide.is-leaving {
+    animation: none;
+  }
+
+  .slide.is-leaving {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  .clip-line,
+  .rise,
+  .fade,
+  .slide.is-active:not(.is-leaving) .clip-line,
+  .slide.is-active:not(.is-leaving) .rise,
+  .slide.is-active:not(.is-leaving) .fade {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+
+  .draw-ink,
+  .slide.is-active:not(.is-leaving) .draw-ink {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+
+  .odo-track {
+    transition: none;
+    transform: translateY(var(--y, 0%));
+  }
+
+  .q-mark,
+  .slide.is-active:not(.is-leaving) .q-mark {
+    animation: none;
+    background-size: 100% 86%;
+  }
+
+  .step-reveal[data-at],
+  .step-svg[data-at],
+  .wow-ov-tile,
+  .wow-drawer-actions button,
+  .presenter-drawer .pv-beat {
+    transition: none;
+  }
+}

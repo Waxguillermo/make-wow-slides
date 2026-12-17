@@ -1,0 +1,141 @@
+<header id="pv-bar" aria-label="Presenter controls">
+  <div class="pv-group pv-group-left">
+    <button type="button" id="pv-sync-dot" class="pv-sync" data-state="connecting" aria-label="Sync status" title="Connecting to deck…">
+      <span class="pv-sync-core" aria-hidden="true"></span>
+    </button>
+    <span id="pv-pos" class="pv-pos pv-num" aria-live="polite">— / —</span>
+    <span class="pv-sep" aria-hidden="true"></span>
+    <button type="button" id="pv-prev" class="pv-btn" title="Previous step or slide (Left, PageUp)">Prev</button>
+    <button type="button" id="pv-next" class="pv-btn" title="Next step or slide (Right, Space, PageDown)">Next</button>
+    <button type="button" id="pv-slides" class="pv-btn" aria-expanded="false" aria-controls="pv-overview" title="Private slide grid (O)">Slides</button>
+  </div>
+
+  <div class="pv-group pv-group-center">
+    <button type="button" id="pv-timer" class="pv-timer pv-num" data-pace="idle" title="Cycle timer mode (T)">00:00 / 00:00</button>
+    <span id="pv-clock" class="pv-clock pv-num" title="Local time and estimated finish"></span>
+    <span class="pv-sep" aria-hidden="true"></span>
+    <button type="button" id="pv-start" class="pv-btn" title="Start or pause timer">Start</button>
+    <button type="button" id="pv-reset" class="pv-btn" title="Reset timer">Reset</button>
+  </div>
+
+  <div class="pv-group pv-group-right">
+    <div class="pv-cluster" role="group" aria-label="Scroll speed">
+      <button type="button" id="pv-spd-down" class="pv-btn pv-btn-compact" aria-label="Decrease scroll speed" title="Slower ([)">−</button>
+      <span id="pv-spd-val" class="pv-readout pv-num" title="Scroll speed multiplier">1.0×</span>
+      <button type="button" id="pv-spd-up" class="pv-btn pv-btn-compact" aria-label="Increase scroll speed" title="Faster (])">+</button>
+    </div>
+    <div class="pv-cluster" role="group" aria-label="Notes font size">
+      <button type="button" id="pv-font-down" class="pv-btn pv-btn-compact" aria-label="Decrease font size" title="Smaller text">A−</button>
+      <button type="button" id="pv-font-up" class="pv-btn pv-btn-compact" aria-label="Increase font size" title="Larger text">A+</button>
+    </div>
+    <span class="pv-sep" aria-hidden="true"></span>
+    <button type="button" id="pv-replay" class="pv-btn" title="Replay current slide animations (R)">Replay</button>
+  </div>
+</header>
+
+<div id="pv-progress" aria-hidden="true">
+  <div id="pv-prog-slides"></div>
+  <div id="pv-prog-time"><div id="pv-prog-time-fill"></div></div>
+</div>
+
+<main id="pv-main" data-layout="balanced">
+  <aside id="pv-previews" aria-label="Slide previews">
+    <div class="pv-slot pv-slot-cur">
+      <div class="pv-slot-head">
+        <span id="pv-cur-label" class="pv-slot-label">Current</span>
+      </div>
+      <div class="pv-frame">
+        <div id="pv-cur-ready" class="pv-ready" data-state="idle" aria-hidden="true"></div>
+        <div id="pv-cur-box" class="pv-box">
+          <div id="pv-cur-host" class="pv-host"></div>
+          <div id="pv-cur-empty" class="pv-empty">Waiting for deck…</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pv-slot pv-slot-next">
+      <div class="pv-slot-head">
+        <span id="pv-next-label" class="pv-slot-label">Next</span>
+      </div>
+      <div class="pv-frame">
+        <div id="pv-next-box" class="pv-box">
+          <div id="pv-next-host" class="pv-host"></div>
+          <div id="pv-next-empty" class="pv-empty" hidden>End of deck</div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <div id="pv-gutter" role="separator" aria-orientation="vertical" aria-label="Resize previews and notes" aria-valuemin="22" aria-valuemax="68" aria-valuenow="38" tabindex="0"></div>
+
+  <section id="pv-notes-pane" aria-label="Speaker notes">
+    <div id="pv-notes-head">
+      <div class="pv-notes-meta">
+        <div id="pv-speaker-bar" class="pv-speaker-bar" hidden>
+          <span id="pv-speaker-cur" class="pv-speaker-item pv-num"></span>
+          <span id="pv-speaker-next" class="pv-speaker-item pv-speaker-handoff pv-num" hidden></span>
+        </div>
+        <span id="pv-slide-title" class="pv-slide-title"></span>
+      </div>
+      <div class="pv-notes-tools">
+        <span id="pv-slide-dur" class="pv-slide-dur pv-num"></span>
+        <button type="button" id="pv-voice-dot" class="pv-inline-ctl" data-state="idle" hidden title="Toggle on-device voice sync (Shift+S)">
+          <span class="pv-dot" aria-hidden="true"></span>
+          <span class="pv-ctl-label">Mic</span>
+        </button>
+        <button type="button" id="pv-pip-btn" class="pv-inline-ctl" aria-pressed="false" hidden title="Toggle compact PiP prompter (Shift+P)">PiP</button>
+      </div>
+    </div>
+
+    <div id="pv-notes-stage">
+      <div class="pv-reticle" aria-hidden="true"></div>
+      <div class="pv-notes-mask">
+        <div id="pv-notes-scroll" tabindex="-1">
+          <div id="pv-notes-body"></div>
+          <div id="pv-bridge" hidden></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<section id="pv-overview" role="dialog" aria-modal="true" aria-label="Private slide grid" hidden>
+  <div id="pv-ov-grid"></div>
+</section>
+
+<div id="pv-help-modal" class="pv-modal-scrim" role="dialog" aria-modal="true" aria-labelledby="pv-help-title" hidden>
+  <div class="pv-modal">
+    <div class="pv-modal-head">
+      <h2 id="pv-help-title">Keyboard shortcuts</h2>
+      <button type="button" id="pv-help-close" class="pv-inline-ctl">Close</button>
+    </div>
+    <div class="pv-modal-grid">
+      <div class="pv-keys-col">
+        <h3 class="pv-keys-title">Navigation</h3>
+        <dl class="pv-keys">
+          <div><dt>→ · Space · PgDn · Enter</dt><dd>Next step or slide</dd></div>
+          <div><dt>← · PgUp · Shift+Space</dt><dd>Previous step or slide</dd></div>
+          <div><dt>Shift+→ / Shift+←</dt><dd>Next / previous slide</dd></div>
+          <div><dt>Home / End</dt><dd>First / last slide</dd></div>
+          <div><dt>0–9 · Enter</dt><dd>Jump to slide number</dd></div>
+          <div><dt>R</dt><dd>Replay slide animations</dd></div>
+        </dl>
+      </div>
+      <div class="pv-keys-col">
+        <h3 class="pv-keys-title">Presenter</h3>
+        <dl class="pv-keys">
+          <div><dt>T</dt><dd>Cycle timer mode</dd></div>
+          <div><dt>[ / ]</dt><dd>Scroll speed − / +</dd></div>
+          <div><dt>V</dt><dd>Cycle layout preset</dd></div>
+          <div><dt>O</dt><dd>Private slide grid</dd></div>
+          <div><dt>P</dt><dd>Focus deck window</dd></div>
+          <div><dt>Shift+P / Shift+S</dt><dd>PiP / voice sync</dd></div>
+          <div><dt>? / Esc</dt><dd>Help / close overlay</dd></div>
+        </dl>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="pv-jump-toast" class="pv-toast pv-num" role="status" aria-live="polite" hidden></div>
+<div id="pv-status-toast" class="pv-toast pv-toast-subtle" role="status" aria-live="polite" hidden></div>
