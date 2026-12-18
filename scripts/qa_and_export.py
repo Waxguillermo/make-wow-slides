@@ -12,7 +12,8 @@ Runs:
    SVG <text>/<tspan> <13px (px/unitless) font floor; unused SVG <defs> IDs; duplicate
    HTML attributes; </script> count; dead/gimmick identifiers; framed map SVG
    preserveAspectRatio="...meet" letterbox hazard; unbounded <mask maskUnits="userSpaceOnUse">;
-   all-<style> (comment-stripped) checks for @media print [mask] strip,
+   all-<style> (comment-stripped) checks for @media print [mask] strip and SVG text halo
+   stroke strip (prevents Chrome /Type3 font PDF.js blob corruption),
    prefers-reduced-motion coverage, macOS Metal GPU clip-path transitions (via balanced
    @keyframes parsing), and hardcoded numeric slide-index calls in inline JS.
 3. Optional speech parity audit (--speech speech_data.json): slide count match, exact
@@ -25,9 +26,9 @@ Runs:
    `type` values) plus extracted inner Presenter View <script> (if present).
 6. Exact 16:9 vector PDF export via headless Chrome/Chromium/Brave/Edge (`--print-to-pdf`),
    per-page 1440x810pt verification, and PNG renders via macOS Swift/Quartz `page.draw`
-   (with cross-engine Quartz vs PDFium diff & raster audit) or cross-platform
-   pypdf/pypdfium2 fallback (also selectable via --skip-quartz), plus live ultrawide &
-   16:10 screenshots.
+   (with cross-engine Quartz vs PDFium diff, raster XObject, and /Type3 font audit) or
+   cross-platform pypdf/pypdfium2 fallback (also selectable via --skip-quartz), plus live
+   ultrawide & 16:10 screenshots.
 
 Usage:
   uv run --no-project python -B qa_and_export.py \
@@ -971,11 +972,11 @@ def audit_html(
 
     # Inspect ALL <style> blocks with CSS comments stripped
     style_css = extract_style_css(html)
+    print_css = extract_media_print_css(style_css)
 
     # SVG mask="url(#...)" should be stripped in @media print to prevent blurry Quartz/Preview pattern rasters & PDF bloat
     uses_svg_mask = bool(re.search(r'\bmask\s*=\s*"url\(#', markup_only, re.IGNORECASE))
     if uses_svg_mask:
-        print_css = extract_media_print_css(style_css)
         if not re.search(r"\bmask\s*:\s*none\b", print_css, re.IGNORECASE):
             has_pattern = bool(re.search(r"<pattern\b", markup_only, re.IGNORECASE))
             msg = (
@@ -988,6 +989,46 @@ def audit_html(
                 warnings.append(msg)
         else:
             print("  Print SVG mask strip (@media print): OK")
+
+    # SVG text halo strokes (paint-order: stroke / stroke on <text>/<tspan>) must be stripped in @media print
+    # to avoid Chrome emitting dilated /Type3 fonts that corrupt in PDF.js (Firefox, Google Drive, Notion).
+    uses_svg_text_stroke = bool(
+        re.search(r"\bpaint-order\s*:\s*[^;{}]*\bstroke\b", style_css, re.IGNORECASE)
+    )
+    if not uses_svg_text_stroke:
+        for tm in re.finditer(r"<(?:text|tspan)\b([^>]*)>", markup_only, re.IGNORECASE):
+            tattrs = tm.group(1)
+            if re.search(
+                r'\bdata-print-stroke\s*=\s*["\']1["\']', tattrs, re.IGNORECASE
+            ):
+                continue
+            sm = re.search(r'\bstroke\s*=\s*["\']([^"\']+)["\']', tattrs, re.IGNORECASE)
+            if sm and sm.group(1).strip().lower() not in ("none", "transparent"):
+                uses_svg_text_stroke = True
+                break
+            st_m = re.search(
+                r'\bstyle\s*=\s*["\']([^"\']+)["\']', tattrs, re.IGNORECASE
+            )
+            if st_m and (
+                re.search(
+                    r"\bpaint-order\s*:\s*[^;]*\bstroke\b", st_m.group(1), re.IGNORECASE
+                )
+                or re.search(
+                    r"(?<![-\w])stroke\s*:\s*(?!none\b|transparent\b)[^;\s]+",
+                    st_m.group(1),
+                    re.IGNORECASE,
+                )
+            ):
+                uses_svg_text_stroke = True
+                break
+    if uses_svg_text_stroke:
+        if not re.search(r"\bstroke\s*:\s*none\b", print_css, re.IGNORECASE):
+            errors.append(
+                "SVG text stroke / `paint-order: stroke` used without disabling `stroke: none !important` in @media print "
+                "(causes Chrome to emit dilated /Type3 halo fonts that render as dark blobs in PDF.js / Firefox / Drive / Notion)."
+            )
+        else:
+            print("  Print SVG text halo strip (@media print): OK")
 
     # Reduced-motion accessibility invariant
     uses_motion = bool(
@@ -1351,6 +1392,29 @@ def find_images(obj, seen=None):
             imgs.extend(find_images(resolved, seen))
     return imgs
 
+def find_type3_fonts(obj, seen=None):
+    if seen is None:
+        seen = set()
+    count = 0
+    if hasattr(obj, "indirect_reference") and obj.indirect_reference:
+        oid = obj.indirect_reference.idnum
+        if oid in seen:
+            return 0
+        seen.add(oid)
+    if isinstance(obj, dict):
+        if obj.get("/Subtype") == "/Type3":
+            count += 1
+        for k, v in obj.items():
+            if k == "/Parent":
+                continue
+            try:
+                resolved = v.get_object() if hasattr(v, "get_object") else v
+            except (KeyError, TypeError, ValueError, AttributeError):
+                raster_errors[0] += 1
+                continue
+            count += find_type3_fonts(resolved, seen)
+    return count
+
 bad_sizes = []
 report = []
 for i, page in enumerate(reader.pages):
@@ -1364,7 +1428,9 @@ for i, page in enumerate(reader.pages):
         im_p = doc[i].render(scale=1.0).to_pil().convert("RGB")
         im_p.save(png_dir / f"p{{pno:02d}}.png")
 
-    rasters = len(find_images(page.get("/Resources", {{}}))) if do_cross else None
+    resources = page.get("/Resources", {{}})
+    rasters = len(find_images(resources)) if do_cross else None
+    type3_fonts = find_type3_fonts(resources) if do_cross else None
     qp_pct = None
     qp_diff_path = None
     if quartz_ok and do_cross:
@@ -1382,7 +1448,7 @@ for i, page in enumerate(reader.pages):
                 out_f = qdiff_dir / f"qp_{{pno:02d}}.png"
                 Image.fromarray(amp).save(out_f)
                 qp_diff_path = str(out_f)
-    report.append({{"page": pno, "rasters": rasters, "qp_pct": qp_pct, "qp_diff": qp_diff_path}})
+    report.append({{"page": pno, "rasters": rasters, "type3_fonts": type3_fonts, "qp_pct": qp_pct, "qp_diff": qp_diff_path}})
 
 doc.close()
 payload = {{
@@ -1436,20 +1502,30 @@ print("CROSS_PDF_JSON=" + json.dumps(payload))
                         r["rasters"] for r in rows if r["rasters"] is not None
                     ]
                     max_rasters = max(raster_vals, default=0)
+                    type3_vals = [
+                        r["type3_fonts"]
+                        for r in rows
+                        if r.get("type3_fonts") is not None
+                    ]
+                    max_type3 = max(type3_vals, default=0)
                     qp_vals = [r["qp_pct"] for r in rows if r["qp_pct"] is not None]
                     if need_qdiff:
                         max_qp = max(qp_vals, default=0.0)
                         print(
-                            f"  Cross-engine PDF audit (Quartz vs PDFium + pypdf): max Q-P diff(>45)={max_qp:.2f}%, max raster XObjects/page={max_rasters}"
+                            f"  Cross-engine PDF audit (Quartz vs PDFium + pypdf): max Q-P diff(>45)={max_qp:.2f}%, max raster XObjects/page={max_rasters}, max /Type3 fonts/page={max_type3}"
                         )
                     else:
                         print(
-                            f"  PDF raster audit (pypdf): max raster XObjects/page={max_rasters}"
+                            f"  PDF vector/raster audit (pypdf): max raster XObjects/page={max_rasters}, max /Type3 fonts/page={max_type3}"
                         )
                     for r in rows:
                         if r["rasters"] is not None and r["rasters"] >= 12:
                             warnings.append(
                                 f"PDF P{r['page']:02d}: {r['rasters']} rasterized /Image XObjects (check angled CSS gradients or SVG masks breaking pure vector PDF)."
+                            )
+                        if r.get("type3_fonts") and r["type3_fonts"] > 0:
+                            warnings.append(
+                                f"PDF P{r['page']:02d}: {r['type3_fonts']} /Type3 font(s) detected (check SVG text strokes / `paint-order: stroke` or macOS `system-ui` variable fonts; dilated /Type3 halo fonts risk blob rendering in PDF.js / Firefox / Google Drive / Notion)."
                             )
                         if r["qp_diff"]:
                             warnings.append(

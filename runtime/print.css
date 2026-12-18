@@ -63,6 +63,14 @@
     -webkit-mask: none !important;
   }
 
+  /* Strip SVG text halo strokes in print/PDF (prevents Chrome /Type3 font bloat & PDF.js blob corruption) */
+  svg text:not([data-print-stroke="1"]),
+  svg tspan:not([data-print-stroke="1"]) {
+    stroke: none !important;
+    stroke-width: 0 !important;
+    paint-order: normal !important;
+  }
+
   .q-hl {
     background: rgba(248, 212, 72, 0.68) !important;
     background-image: none !important;
@@ -186,6 +194,13 @@ html[data-export="1"] .print-only-vessel {
 html[data-export="1"] [mask] {
   mask: none !important;
   -webkit-mask: none !important;
+}
+
+html[data-export="1"] svg text:not([data-print-stroke="1"]),
+html[data-export="1"] svg tspan:not([data-print-stroke="1"]) {
+  stroke: none !important;
+  stroke-width: 0 !important;
+  paint-order: normal !important;
 }
 
 html[data-export="1"] .q-hl {
