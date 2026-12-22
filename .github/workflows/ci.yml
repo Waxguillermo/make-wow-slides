@@ -1,0 +1,148 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check Python script syntax
+        run: python3 -m py_compile scripts/compile_deck.py scripts/unpack_deck.py scripts/qa_and_export.py
+      - name: Check runtime JS syntax
+        run: |
+          node --check runtime/engine.js
+          node --check runtime/presenter.js
+      - name: Smoke-test compile, patch sync, unpack, upgrade, serve, and static QA
+        run: |
+          python3 - <<'PY'
+          import json
+          import subprocess
+          import sys
+          import tempfile
+          import threading
+          import urllib.error
+          import urllib.request
+          from functools import partial
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path("scripts").resolve()))
+          import compile_deck
+          from unpack_deck import parse_meta_comment
+
+          with tempfile.TemporaryDirectory() as td:
+              root = Path(td)
+              src = root / "slides_build"
+              (src / "slides").mkdir(parents=True)
+              (src / "deck.json").write_text(
+                  json.dumps(
+                      {
+                          "title": "CI Smoke Deck",
+                          "lang": "en",
+                          "slides": [{"id": "intro", "title": "Intro", "steps": 1}],
+                      }
+                  ),
+                  encoding="utf-8",
+              )
+              (src / "tokens.css").write_text(
+                  ":root { --bg: #ffffff; --ink: #111111; }\n", encoding="utf-8"
+              )
+              (src / "slides" / "intro.html").write_text(
+                  '<section class="slide" data-slide-id="intro" data-steps="1" data-fx="glide" data-dark="0">'
+                  '<h1>Hello</h1><p class="step-1">One</p></section>\n',
+                  encoding="utf-8",
+              )
+
+              deck_html = root / "Deck.html"
+              subprocess.run(
+                  [sys.executable, "scripts/compile_deck.py", "--src", str(src), "--out", str(deck_html)],
+                  check=True,
+              )
+
+              # Patch slide with updated data-steps and verify metadata + __WOW_CONFIG__ sync
+              patched_frag = src / "slides" / "intro.html"
+              patched_frag.write_text(
+                  '<section class="slide" data-slide-id="intro" data-steps="2" data-fx="fade" data-dark="1">'
+                  '<h1>Hello</h1><p class="step-1">One</p><p class="step-2">Two</p></section>\n',
+                  encoding="utf-8",
+              )
+              subprocess.run(
+                  [
+                      sys.executable,
+                      "scripts/compile_deck.py",
+                      "--patch-slide",
+                      str(deck_html),
+                      "--id",
+                      "intro",
+                      "--html",
+                      str(patched_frag),
+                  ],
+                  check=True,
+              )
+              patched_text = deck_html.read_text(encoding="utf-8")
+              meta = parse_meta_comment(patched_text)
+              assert meta is not None
+              assert meta["deck"]["slides"][0]["steps"] == 2
+              assert meta["deck"]["slides"][0]["fx"] == "fade"
+              assert meta["deck"]["slides"][0]["dark"] is True
+
+              # Unpack, upgrade, and run static QA
+              unpacked = root / "unpacked"
+              subprocess.run(
+                  [sys.executable, "scripts/unpack_deck.py", "--html", str(deck_html), "--out-dir", str(unpacked)],
+                  check=True,
+              )
+              upgraded = root / "Upgraded.html"
+              subprocess.run(
+                  [sys.executable, "scripts/compile_deck.py", "--upgrade", str(deck_html), "--out", str(upgraded)],
+                  check=True,
+              )
+              subprocess.run(
+                  [
+                      sys.executable,
+                      "scripts/qa_and_export.py",
+                      "--html",
+                      str(upgraded),
+                      "--out-dir",
+                      str(root / "qa"),
+                      "--skip-pdf",
+                  ],
+                  check=True,
+              )
+
+              # Verify --serve exposes only the target HTML file, never sibling files
+              (root / ".env").write_text("SECRET=should-not-leak\n", encoding="utf-8")
+              handler = partial(compile_deck._SingleFileHandler, target_file=deck_html.resolve())
+              httpd = compile_deck._LocalHTTPServer(("127.0.0.1", 0), handler)
+              port = httpd.server_address[1]
+              thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+              thread.start()
+              opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+              try:
+                  with opener.open(f"http://127.0.0.1:{port}/{deck_html.name}?presenter=1") as resp:
+                      assert resp.status == 200
+                      assert b"CI Smoke Deck" in resp.read()
+                  with opener.open(f"http://127.0.0.1:{port}/") as resp:
+                      assert resp.status == 200
+                  with opener.open(f"http://127.0.0.1:{port}/favicon.ico") as resp:
+                      assert resp.status == 204
+                  try:
+                      opener.open(f"http://127.0.0.1:{port}/.env")
+                      raise AssertionError("Sibling .env file should not be served")
+                  except urllib.error.HTTPError as exc:
+                      assert exc.code == 404
+              finally:
+                  httpd.shutdown()
+                  httpd.server_close()
+          print("CI SMOKE PASSED")
+          PY

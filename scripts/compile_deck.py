@@ -24,15 +24,17 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 from functools import partial
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 
 _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
 from unpack_deck import (
+    META_COMMENT_RE,
     SLIDE_CSS_BLOCK_RE,
     SLIDE_HTML_BLOCK_RE,
     SLIDE_JS_BLOCK_RE,
@@ -115,6 +117,13 @@ _ATTR_CLASS_RE = re.compile(
 _ATTR_DATA_STEPS_RE = re.compile(
     r"""\bdata-steps\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.IGNORECASE
 )
+_ATTR_DATA_FX_RE = re.compile(
+    r"""\bdata-fx\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.IGNORECASE
+)
+_ATTR_DATA_DARK_RE = re.compile(
+    r"""\bdata-dark\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.IGNORECASE
+)
+_WOW_CONFIG_ASSIGN_RE = re.compile(r"const\s+__WOW_CONFIG__\s*=\s*\(")
 _SCRIPT_BLOCK_RE = re.compile(r"<script\b([^>]*)>([\s\S]*?)</script>", re.IGNORECASE)
 _SCRIPT_TYPE_RE = re.compile(
     r"""\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.IGNORECASE
@@ -411,6 +420,8 @@ def _prepare_slide_html(
     default_fx: str,
     inliner: AssetInliner,
     warnings: list[str],
+    *,
+    warn_step_mismatch: bool = True,
 ) -> str:
     inlined = inliner.inline_html(raw_html).strip()
     open_m = _SECTION_OPEN_RE.match(inlined)
@@ -439,7 +450,7 @@ def _prepare_slide_html(
             )
 
         steps_m = _ATTR_DATA_STEPS_RE.search(attrs)
-        if steps_m and "steps" in slide_meta:
+        if warn_step_mismatch and steps_m and "steps" in slide_meta:
             raw_steps = next((g for g in steps_m.groups() if g is not None), "").strip()
             expected_steps = int(slide_meta.get("steps", 0))
             if raw_steps.isdigit() and int(raw_steps) != expected_steps:
@@ -1122,6 +1133,118 @@ def _infer_asset_base(frag_path: Path, explicit_src: Path | None) -> Path:
     return parent.parent if parent.name == "slides" else parent
 
 
+def _extract_section_updates(section_html: str) -> dict[str, Any]:
+    """Extract explicit slide metadata overrides from a patched ``<section>`` tag."""
+    open_m = _SECTION_OPEN_RE.match(section_html.strip())
+    if not open_m:
+        return {}
+    attrs = open_m.group(1)
+    updates: dict[str, Any] = {}
+
+    steps_m = _ATTR_DATA_STEPS_RE.search(attrs)
+    if steps_m:
+        raw_steps = next((g for g in steps_m.groups() if g is not None), "").strip()
+        if raw_steps.isdigit():
+            updates["steps"] = int(raw_steps)
+
+    fx_m = _ATTR_DATA_FX_RE.search(attrs)
+    if fx_m:
+        raw_fx = next((g for g in fx_m.groups() if g is not None), "").strip()
+        if raw_fx:
+            updates["fx"] = raw_fx
+
+    dark_m = _ATTR_DATA_DARK_RE.search(attrs)
+    if dark_m:
+        raw_dark = next((g for g in dark_m.groups() if g is not None), "").strip()
+        if raw_dark in ("0", "1"):
+            updates["dark"] = raw_dark == "1"
+
+    return updates
+
+
+def _sync_patched_slide_metadata(
+    html_text: str,
+    slide_id: str,
+    updates: dict[str, Any],
+    warnings: list[str],
+) -> str:
+    """Sync patched ``<section>`` metadata into ``@wow:meta`` and ``__WOW_CONFIG__``."""
+    if not updates:
+        return html_text
+
+    meta_m = META_COMMENT_RE.search(html_text)
+    if meta_m:
+        try:
+            meta = json.loads(meta_m.group(1))
+        except json.JSONDecodeError:
+            meta = None
+        if isinstance(meta, dict) and isinstance(meta.get("deck"), dict):
+            slides = meta["deck"].get("slides")
+            if isinstance(slides, list):
+                changed = False
+                for item in slides:
+                    if isinstance(item, dict) and item.get("id") == slide_id:
+                        for key, val in updates.items():
+                            if item.get(key) != val:
+                                item[key] = val
+                                changed = True
+                        break
+                if changed:
+                    if "steps" in updates and isinstance(meta.get("speech"), dict):
+                        raw_speech = meta["speech"]
+                        entries = (
+                            raw_speech["slides"]
+                            if isinstance(raw_speech.get("slides"), dict)
+                            else raw_speech
+                        )
+                        sp_entry = entries.get(slide_id)
+                        if isinstance(sp_entry, dict):
+                            sp_clicks = int(sp_entry.get("clicks", 0))
+                            if sp_clicks != updates["steps"]:
+                                warnings.append(
+                                    f"Slide '{slide_id}': patched data-steps={updates['steps']} "
+                                    f"differs from embedded speech clicks={sp_clicks}; "
+                                    "update speech.json and recompile to keep Presenter View in sync."
+                                )
+                    new_comment = f"<!-- @wow:meta {json_for_html_comment(meta)} -->"
+                    html_text = (
+                        html_text[: meta_m.start()]
+                        + new_comment
+                        + html_text[meta_m.end() :]
+                    )
+
+    cfg_m = _WOW_CONFIG_ASSIGN_RE.search(html_text)
+    if cfg_m:
+        start = cfg_m.end()
+        while start < len(html_text) and html_text[start].isspace():
+            start += 1
+        if start < len(html_text) and html_text[start] == "{":
+            try:
+                config_obj, end = json.JSONDecoder().raw_decode(html_text, start)
+            except json.JSONDecodeError:
+                config_obj = None
+                end = start
+            if isinstance(config_obj, dict) and isinstance(
+                config_obj.get("slides"), list
+            ):
+                cfg_changed = False
+                for item in config_obj["slides"]:
+                    if isinstance(item, dict) and item.get("id") == slide_id:
+                        for key, val in updates.items():
+                            if item.get(key) != val:
+                                item[key] = val
+                                cfg_changed = True
+                        break
+                if cfg_changed:
+                    html_text = (
+                        html_text[:start]
+                        + json_for_script(config_obj)
+                        + html_text[end:]
+                    )
+
+    return html_text
+
+
 def patch_slide(
     target_html_path: Path,
     slide_id: str,
@@ -1195,12 +1318,15 @@ def patch_slide(
             default_fx,
             inliner,
             warnings,
+            warn_step_mismatch=False,
         )
         target_m = next(m for m in slide_matches if m.group(1) == sid)
         new_block = (
             f'<!-- @wow:begin slide id="{sid}" -->\n{section}\n<!-- @wow:end slide -->'
         )
         text = text[: target_m.start()] + new_block + text[target_m.end() :]
+        section_updates = _extract_section_updates(section)
+        text = _sync_patched_slide_metadata(text, sid, section_updates, warnings)
         updated_parts.append("html")
 
     if css_file is not None:
@@ -1303,15 +1429,41 @@ def upgrade_deck(
         )
 
 
-class _QuietHandler(http.server.SimpleHTTPRequestHandler):
-    extensions_map: ClassVar[dict[str, str]] = {
-        **http.server.SimpleHTTPRequestHandler.extensions_map,
-        ".webp": "image/webp",
-        ".woff2": "font/woff2",
-        ".avif": "image/avif",
-        ".svg": "image/svg+xml",
-        ".mjs": "text/javascript",
-    }
+class _SingleFileHandler(http.server.BaseHTTPRequestHandler):
+    """Serve only the single target compiled HTML file (never sibling files)."""
+
+    def __init__(self, *args: Any, target_file: Path, **kwargs: Any) -> None:
+        self._target_file = target_file
+        super().__init__(*args, **kwargs)
+
+    def _handle_request(self, *, send_body: bool) -> None:
+        raw_path = urllib.parse.urlsplit(self.path).path
+        decoded = urllib.parse.unquote(raw_path)
+        if decoded == "/favicon.ico":
+            self.send_response(204)
+            self.end_headers()
+            return
+        if decoded not in ("/", f"/{self._target_file.name}"):
+            self.send_error(404, "Not Found")
+            return
+        try:
+            payload = self._target_file.read_bytes()
+        except OSError:
+            self.send_error(404, "Deck file not found")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if send_body:
+            self.wfile.write(payload)
+
+    def do_GET(self) -> None:
+        self._handle_request(send_body=True)
+
+    def do_HEAD(self) -> None:
+        self._handle_request(send_body=False)
 
     def log_message(self, format: str, *args: Any) -> None:
         if len(args) >= 2:
@@ -1325,13 +1477,13 @@ class _LocalHTTPServer(http.server.ThreadingHTTPServer):
 
 
 def serve_html(html_path: Path, port: int) -> None:
-    """Serve ``html_path``'s parent directory strictly on ``127.0.0.1:<port>``."""
+    """Serve only ``html_path`` strictly on ``127.0.0.1:<port>``."""
     target = html_path.resolve()
     if not target.is_file():
         raise CompileError(f"Cannot serve missing file: {target}")
-    handler = partial(_QuietHandler, directory=str(target.parent))
+    handler = partial(_SingleFileHandler, target_file=target)
     with _LocalHTTPServer(("127.0.0.1", port), handler) as httpd:
-        print(f"Serving {target.parent} at http://127.0.0.1:{port}/{target.name}")
+        print(f"Serving {target.name} at http://127.0.0.1:{port}/{target.name}")
         print("Press Ctrl+C to stop.")
         try:
             httpd.serve_forever()
