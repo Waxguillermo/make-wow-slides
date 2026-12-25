@@ -26,6 +26,7 @@ import sys
 import tempfile
 import urllib.parse
 from functools import partial
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -107,21 +108,6 @@ _HTML_LOCAL_ASSET_ATTR_RE = re.compile(
 )
 _SECTION_OPEN_RE = re.compile(
     r"""^<section\b((?:[^>"']|"[^"]*"|'[^']*')*)>""", re.IGNORECASE
-)
-_ATTR_DATA_SLIDE_ID_RE = re.compile(
-    r"""\bdata-slide-id\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.IGNORECASE
-)
-_ATTR_CLASS_RE = re.compile(
-    r"""\bclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.IGNORECASE
-)
-_ATTR_DATA_STEPS_RE = re.compile(
-    r"""\bdata-steps\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.IGNORECASE
-)
-_ATTR_DATA_FX_RE = re.compile(
-    r"""\bdata-fx\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.IGNORECASE
-)
-_ATTR_DATA_DARK_RE = re.compile(
-    r"""\bdata-dark\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.IGNORECASE
 )
 _WOW_CONFIG_ASSIGN_RE = re.compile(r"const\s+__WOW_CONFIG__\s*=\s*\(")
 _SCRIPT_BLOCK_RE = re.compile(r"<script\b([^>]*)>([\s\S]*?)</script>", re.IGNORECASE)
@@ -413,6 +399,31 @@ def _guard_script_close(js: str, label: str, warnings: list[str]) -> str:
     return js
 
 
+class _OpeningTagAttrParser(HTMLParser):
+    """Parse attributes from a single opening HTML tag without regex pitfalls."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.attrs: dict[str, str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self.attrs is None:
+            parsed: dict[str, str] = {}
+            for name, val in attrs:
+                key = name.lower()
+                if key not in parsed:
+                    parsed[key] = "" if val is None else val
+            self.attrs = parsed
+
+
+def _parse_section_attrs(raw_attrs: str) -> dict[str, str]:
+    """Return lowercased attribute mapping for a ``<section ...>`` opening tag."""
+    parser = _OpeningTagAttrParser()
+    parser.feed(f"<section{raw_attrs}>")
+    parser.close()
+    return parser.attrs or {}
+
+
 def _prepare_slide_html(
     slide_id: str,
     raw_html: str,
@@ -426,10 +437,10 @@ def _prepare_slide_html(
     inlined = inliner.inline_html(raw_html).strip()
     open_m = _SECTION_OPEN_RE.match(inlined)
     if open_m:
-        attrs = open_m.group(1)
-        sid_m = _ATTR_DATA_SLIDE_ID_RE.search(attrs)
-        if sid_m:
-            found_id = next(g for g in sid_m.groups() if g is not None).strip()
+        raw_attrs = open_m.group(1)
+        parsed_attrs = _parse_section_attrs(raw_attrs)
+        if "data-slide-id" in parsed_attrs:
+            found_id = parsed_attrs["data-slide-id"].strip()
             if found_id != slide_id:
                 raise CompileError(
                     f"Slide '{slide_id}': <section> has mismatched data-slide-id={found_id!r}."
@@ -437,23 +448,28 @@ def _prepare_slide_html(
         else:
             esc_id = html_lib.escape(slide_id, quote=True)
             inlined = (
-                f'<section data-slide-id="{esc_id}"{attrs}>' + inlined[open_m.end() :]
+                f'<section data-slide-id="{esc_id}"{raw_attrs}>'
+                + inlined[open_m.end() :]
             )
 
-        cls_m = _ATTR_CLASS_RE.search(attrs)
-        cls_val = (
-            next((g for g in cls_m.groups() if g is not None), "") if cls_m else ""
-        )
+        cls_val = parsed_attrs.get("class", "")
         if "slide" not in cls_val.split():
             warnings.append(
                 f"Slide '{slide_id}': <section> class attribute is missing 'slide'."
             )
 
-        steps_m = _ATTR_DATA_STEPS_RE.search(attrs)
-        if warn_step_mismatch and steps_m and "steps" in slide_meta:
-            raw_steps = next((g for g in steps_m.groups() if g is not None), "").strip()
+        if (
+            warn_step_mismatch
+            and "data-steps" in parsed_attrs
+            and "steps" in slide_meta
+        ):
+            raw_steps = parsed_attrs["data-steps"].strip()
             expected_steps = int(slide_meta.get("steps", 0))
-            if raw_steps.isdigit() and int(raw_steps) != expected_steps:
+            if (
+                raw_steps.isascii()
+                and raw_steps.isdigit()
+                and int(raw_steps) != expected_steps
+            ):
                 warnings.append(
                     f"Slide '{slide_id}': <section data-steps=\"{raw_steps}\"> differs from "
                     f"deck.json steps={expected_steps}."
@@ -1133,39 +1149,97 @@ def _infer_asset_base(frag_path: Path, explicit_src: Path | None) -> Path:
     return parent.parent if parent.name == "slides" else parent
 
 
-def _extract_section_updates(section_html: str) -> dict[str, Any]:
-    """Extract explicit slide metadata overrides from a patched ``<section>`` tag."""
-    open_m = _SECTION_OPEN_RE.match(section_html.strip())
+_UNSET = object()
+
+
+def _extract_section_updates(raw_html: str) -> dict[str, Any] | None:
+    """Extract slide metadata overrides from a raw ``<section>`` fragment.
+
+    Returns ``None`` when ``raw_html`` is an inner-HTML fragment (not starting
+    with ``<section>``) so ``deck.json`` metadata and ``defaultFx`` inheritance
+    stay untouched. Absent or empty optional attributes map to ``_UNSET`` so
+    removing ``data-dark``, ``data-fx``, or ``data-steps`` clears stale overrides.
+    """
+    open_m = _SECTION_OPEN_RE.match(raw_html.strip())
     if not open_m:
-        return {}
-    attrs = open_m.group(1)
+        return None
+    parsed_attrs = _parse_section_attrs(open_m.group(1))
     updates: dict[str, Any] = {}
 
-    steps_m = _ATTR_DATA_STEPS_RE.search(attrs)
-    if steps_m:
-        raw_steps = next((g for g in steps_m.groups() if g is not None), "").strip()
-        if raw_steps.isdigit():
+    if "data-steps" in parsed_attrs:
+        raw_steps = parsed_attrs["data-steps"].strip()
+        if not raw_steps:
+            updates["steps"] = _UNSET
+        elif raw_steps.isascii() and raw_steps.isdigit():
             updates["steps"] = int(raw_steps)
+    else:
+        updates["steps"] = _UNSET
 
-    fx_m = _ATTR_DATA_FX_RE.search(attrs)
-    if fx_m:
-        raw_fx = next((g for g in fx_m.groups() if g is not None), "").strip()
-        if raw_fx:
-            updates["fx"] = raw_fx
+    if "data-fx" in parsed_attrs:
+        raw_fx = parsed_attrs["data-fx"].strip()
+        updates["fx"] = raw_fx if raw_fx else _UNSET
+    else:
+        updates["fx"] = _UNSET
 
-    dark_m = _ATTR_DATA_DARK_RE.search(attrs)
-    if dark_m:
-        raw_dark = next((g for g in dark_m.groups() if g is not None), "").strip()
-        if raw_dark in ("0", "1"):
+    if "data-dark" in parsed_attrs:
+        raw_dark = parsed_attrs["data-dark"].strip()
+        if not raw_dark:
+            updates["dark"] = _UNSET
+        elif raw_dark in ("0", "1"):
             updates["dark"] = raw_dark == "1"
+    else:
+        updates["dark"] = _UNSET
 
     return updates
+
+
+def _apply_slide_updates(item: dict[str, Any], updates: dict[str, Any]) -> bool:
+    """Apply ``updates`` (including ``_UNSET`` removals) to a slide metadata dict."""
+    changed = False
+    for key, val in updates.items():
+        if val is _UNSET:
+            if key in item:
+                del item[key]
+                changed = True
+        elif item.get(key) != val:
+            item[key] = val
+            changed = True
+    return changed
+
+
+def _find_engine_config_match(html_text: str) -> re.Match[str] | None:
+    """Locate ``const __WOW_CONFIG__ = (`` inside the compiled runtime ``<script>``."""
+    for script_m in _SCRIPT_BLOCK_RE.finditer(html_text):
+        attrs = script_m.group(1) or ""
+        if _SCRIPT_SRC_RE.search(attrs):
+            continue
+        type_m = _SCRIPT_TYPE_RE.search(attrs)
+        script_type = (
+            next((g for g in type_m.groups() if g is not None), "").strip().lower()
+            if type_m
+            else ""
+        )
+        if script_type not in _JS_MIME_TYPES:
+            continue
+        body = script_m.group(2)
+        if "WOW_RUNTIME_VERSION" not in body:
+            continue
+        slides_js_pos = body.find(SLIDES_JS_REGION_BEGIN)
+        search_end = (
+            script_m.start(2) + slides_js_pos
+            if slides_js_pos != -1
+            else script_m.end(2)
+        )
+        cfg_m = _WOW_CONFIG_ASSIGN_RE.search(html_text, script_m.start(2), search_end)
+        if cfg_m:
+            return cfg_m
+    return None
 
 
 def _sync_patched_slide_metadata(
     html_text: str,
     slide_id: str,
-    updates: dict[str, Any],
+    updates: dict[str, Any] | None,
     warnings: list[str],
 ) -> str:
     """Sync patched ``<section>`` metadata into ``@wow:meta`` and ``__WOW_CONFIG__``."""
@@ -1184,28 +1258,29 @@ def _sync_patched_slide_metadata(
                 changed = False
                 for item in slides:
                     if isinstance(item, dict) and item.get("id") == slide_id:
-                        for key, val in updates.items():
-                            if item.get(key) != val:
-                                item[key] = val
-                                changed = True
+                        changed = _apply_slide_updates(item, updates)
                         break
+                if "steps" in updates and isinstance(meta.get("speech"), dict):
+                    effective_steps = (
+                        0 if updates["steps"] is _UNSET else int(updates["steps"])
+                    )
+                    raw_speech = meta["speech"]
+                    entries = (
+                        raw_speech["slides"]
+                        if isinstance(raw_speech.get("slides"), dict)
+                        else raw_speech
+                    )
+                    sp_entry = entries.get(slide_id)
+                    if isinstance(sp_entry, dict):
+                        sp_clicks = int(sp_entry.get("clicks", 0))
+                        if sp_clicks != effective_steps:
+                            warnings.append(
+                                f"Slide '{slide_id}': patched data-steps={effective_steps} "
+                                f"differs from embedded speech clicks={sp_clicks}; "
+                                "update speech.json and recompile (subsequent --upgrade "
+                                "will fail until clicks matches steps)."
+                            )
                 if changed:
-                    if "steps" in updates and isinstance(meta.get("speech"), dict):
-                        raw_speech = meta["speech"]
-                        entries = (
-                            raw_speech["slides"]
-                            if isinstance(raw_speech.get("slides"), dict)
-                            else raw_speech
-                        )
-                        sp_entry = entries.get(slide_id)
-                        if isinstance(sp_entry, dict):
-                            sp_clicks = int(sp_entry.get("clicks", 0))
-                            if sp_clicks != updates["steps"]:
-                                warnings.append(
-                                    f"Slide '{slide_id}': patched data-steps={updates['steps']} "
-                                    f"differs from embedded speech clicks={sp_clicks}; "
-                                    "update speech.json and recompile to keep Presenter View in sync."
-                                )
                     new_comment = f"<!-- @wow:meta {json_for_html_comment(meta)} -->"
                     html_text = (
                         html_text[: meta_m.start()]
@@ -1213,7 +1288,7 @@ def _sync_patched_slide_metadata(
                         + html_text[meta_m.end() :]
                     )
 
-    cfg_m = _WOW_CONFIG_ASSIGN_RE.search(html_text)
+    cfg_m = _find_engine_config_match(html_text)
     if cfg_m:
         start = cfg_m.end()
         while start < len(html_text) and html_text[start].isspace():
@@ -1230,10 +1305,7 @@ def _sync_patched_slide_metadata(
                 cfg_changed = False
                 for item in config_obj["slides"]:
                     if isinstance(item, dict) and item.get("id") == slide_id:
-                        for key, val in updates.items():
-                            if item.get(key) != val:
-                                item[key] = val
-                                cfg_changed = True
+                        cfg_changed = _apply_slide_updates(item, updates)
                         break
                 if cfg_changed:
                     html_text = (
@@ -1311,9 +1383,10 @@ def patch_slide(
             optimize_images=optimize_images,
             warnings=warnings,
         )
+        raw_slide_html = hf.read_text(encoding="utf-8")
         section = _prepare_slide_html(
             sid,
-            hf.read_text(encoding="utf-8"),
+            raw_slide_html,
             slide_meta,
             default_fx,
             inliner,
@@ -1325,7 +1398,7 @@ def patch_slide(
             f'<!-- @wow:begin slide id="{sid}" -->\n{section}\n<!-- @wow:end slide -->'
         )
         text = text[: target_m.start()] + new_block + text[target_m.end() :]
-        section_updates = _extract_section_updates(section)
+        section_updates = _extract_section_updates(raw_slide_html)
         text = _sync_patched_slide_metadata(text, sid, section_updates, warnings)
         updated_parts.append("html")
 
@@ -1466,7 +1539,7 @@ class _SingleFileHandler(http.server.BaseHTTPRequestHandler):
         self._handle_request(send_body=False)
 
     def log_message(self, format: str, *args: Any) -> None:
-        if len(args) >= 2:
+        if len(args) == 3:
             print(f"[HTTP] {args[1]} {args[0]}")
         else:
             print(f"[HTTP] {format % args}")
@@ -1483,7 +1556,9 @@ def serve_html(html_path: Path, port: int) -> None:
         raise CompileError(f"Cannot serve missing file: {target}")
     handler = partial(_SingleFileHandler, target_file=target)
     with _LocalHTTPServer(("127.0.0.1", port), handler) as httpd:
-        print(f"Serving {target.name} at http://127.0.0.1:{port}/{target.name}")
+        actual_port = httpd.server_address[1]
+        url_name = urllib.parse.quote(target.name)
+        print(f"Serving {target.name} at http://127.0.0.1:{actual_port}/{url_name}")
         print("Press Ctrl+C to stop.")
         try:
             httpd.serve_forever()
@@ -1564,7 +1639,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         metavar="PORT",
-        help="Serve the deck directory on 127.0.0.1:PORT (default: 8765)",
+        help="Serve only the compiled deck HTML on 127.0.0.1:PORT (default: 8765)",
     )
     return parser
 
